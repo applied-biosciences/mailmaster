@@ -10,128 +10,140 @@ The following files were used as context for generating this wiki page:
 
 - [README.md](README.md)
 - [mailmaster/desktop.py](mailmaster/desktop.py)
+- [mailmaster/app.py](mailmaster/app.py)
 - [mailmaster/config.py](mailmaster/config.py)
 - [run.sh](run.sh)
 - [scripts/write_build_info.py](scripts/write_build_info.py)
-- [CHANGELOG.md](CHANGELOG.md)
 </details>
 
 # Installation Guide
 
-MailMaster provides two primary installation paths: a standalone desktop application for end-users and a source-based installation for developers. The application runs as a local web server that connects directly to email providers without an intermediary MailMaster server.
+MailMaster is a desktop application that allows you to manage multiple email accounts in a single interface. It functions by running a local Flask server that communicates directly with email providers via IMAP or Microsoft Graph.
 
-Sources: [README.md:16-17](README.md#L16-L17), [mailmaster/desktop.py:1-4](mailmaster/desktop.py#L1-L4)
+This guide covers the installation methods for end-users using pre-built binaries and for developers running the application from source. It also details the necessary configuration for Microsoft authentication and local data storage.
 
-## Desktop Application Installation
+Sources: [README.md:1-15](README.md#L1-L15), [mailmaster/app.py:7-13](mailmaster/app.py#L7-L13)
 
-End-users install MailMaster by downloading pre-compiled binaries from the GitHub Releases page. The application supports macOS (Apple Silicon and Intel) and Windows 10/11.
+## User Installation
+
+You can install MailMaster on Windows and macOS by downloading the appropriate binary from the official releases page.
 
 ### macOS Installation
-1. Download the `.dmg` file matching your chip type (Apple Silicon or Intel).
-2. Open the `.dmg` and drag the **MailMaster** icon into your **Applications** folder.
-3. Open MailMaster. If macOS displays a developer verification warning:
+1. Download the `.dmg` file corresponding to your hardware (Apple Silicon or Intel).
+2. Drag the **MailMaster** icon into the **Applications** folder.
+3. Open the application. If macOS prevents the launch due to an unverified developer:
   - Click **Done**.
   - Navigate to **System Settings → Privacy & Security**.
   - Click **Open Anyway** next to the MailMaster entry.
 
-Sources: [README.md:21-34](README.md#L21-L34)
+Sources: [README.md:28-40](README.md#L28-L40)
 
 ### Windows Installation
 1. Download the `.zip` archive.
-2. Unzip the archive and move `MailMaster.exe` to a preferred location.
-3. Double-click the executable. If a "Windows protected your PC" prompt appears, click **More info → Run anyway**.
+2. Unzip the archive and move `MailMaster.exe` to your preferred directory.
+3. Double-click the executable. If a protection warning appears, click **More info → Run anyway**.
 
-Sources: [README.md:36-38](README.md#L36-L38)
+Sources: [README.md:43-46](README.md#L43-L46)
 
-## Developer Installation (Running from Source)
+## Developer Setup (Run from Source)
 
-Developers can run MailMaster directly using the Python source files. The project includes shell and batch scripts to automate environment setup.
+Developers can run MailMaster directly using Python. The application requires a local environment with specific dependencies defined in `requirements.txt`.
 
 ### Prerequisites
 - Python 3
-- `pip` (Python package manager)
+- Bash (for macOS/Linux) or Command Prompt (for Windows)
 
-### Setup Steps
-1. Navigate to the project root directory.
-2. Execute the run script for your operating system:
-  - **macOS/Linux**: `bash run.sh`
-  - **Windows**: `run.bat`
+### Running on macOS/Linux
+The `run.sh` script automates the environment setup. It creates a virtual environment in `.venv`, upgrades `pip`, and installs all required packages before launching the application via `mailmaster/desktop.py`.
 
-The `run.sh` script automatically creates a virtual environment in `.venv`, upgrades `pip`, and installs dependencies from `requirements.txt`.
-
-Sources: [README.md:144-148](README.md#L144-L148), [run.sh:1-10](run.sh#L1-L10)
-
-### Environment Configuration
-Optional settings are managed via a `.env` file located at the repository root or in the application data folder. 
-
-| Variable | Description | Default |
-| :--- | :--- | :--- |
-| `PORT` | The local port the server listens on. | `3500` |
-| `DEMO_MODE` | Set to `1` to load sample accounts without network access. | `0` |
-| `MAILMASTER_BROWSER` | Set to `1` to force the app to open in a standard web browser. | `0` |
-
-Sources: [README.md:149](README.md#L149), [mailmaster/config.py:46-51](mailmaster/config.py#L46-L51), [mailmaster/desktop.py:108](mailmaster/desktop.py#L108)
-
-## Application Data and Storage
-
-MailMaster stores configuration, logs, and account metadata in platform-specific directories. Passwords are not stored in these files but are managed by the operating system's secure storage (macOS Keychain or Windows Credential Manager).
-
-| Platform | Path |
-| :--- | :--- |
-| **macOS** | `~/Library/Application Support/MailMaster/` |
-| **Windows** | `%APPDATA%\MailMaster\` |
-| **Linux** | `~/.config/mailmaster/` (or `$XDG_CONFIG_HOME/mailmaster/`) |
-
-Sources: [README.md:73-77](README.md#L73-L77), [mailmaster/config.py:19-27](mailmaster/config.py#L19-L27)
-
-### Key Data Files
-- `accounts.json`: List of stored accounts.
-- `settings.json`: User-defined limits for email loading.
-- `token_cache.json`: Cached Microsoft OAuth tokens.
-- `mailmaster.log`: Application logs used for troubleshooting.
-
-Sources: [README.md:79-82](README.md#L79-L82), [mailmaster/config.py:56-58](mailmaster/config.py#L56-L58)
-
-## System Architecture
-
-The following diagram illustrates the startup sequence of the desktop application:
-
-```mermaid
-flowchart TD
-    Start[Start MailMaster] --> CheckPing{Server Running?}
-    CheckPing -- Yes --> OpenWindow[Open UI Window]
-    CheckPing -- No --> CheckPort{Port 3500 Free?}
-    CheckPort -- No --> Error[Show Port Error]
-    CheckPort -- Yes --> StartServer[Start Flask Server]
-    StartServer --> OpenWindow
-    OpenWindow --> Native{Native Window Available?}
-    Native -- Yes --> ShowNative[Show Webview Window]
-    Native -- No --> ShowBrowser[Open Default Browser]
+```bash
+bash run.sh            # Runs the desktop window
+bash run.sh --browser  # Runs in the default web browser
 ```
 
-The application checks if a server instance is already active on the designated port before attempting to bind the local Flask server. If a native webview window cannot be initialized, it falls back to the system's default web browser.
+Sources: [run.sh:1-12](run.sh#L1-L12), [README.md:144-148](README.md#L144-L148)
 
-Sources: [mailmaster/desktop.py:78-124](mailmaster/desktop.py#L78-L124)
+### Running on Windows
+Use the `run.bat` script to start the application. You can append the `--browser` flag to bypass the native window wrapper.
+Sources: [README.md:146-147](README.md#L146-L147), [mailmaster/desktop.py:112-114](mailmaster/desktop.py#L112-L114)
 
-## Microsoft App Registration (Maintainers Only)
+## System Architecture and Startup
 
-To support Outlook/Microsoft 365 sign-ins, a Microsoft "app registration" is required. The Client ID is written to `mailmaster/build_info.py` during the build process.
+The following diagram illustrates the startup sequence when launching the application. The `desktop.py` entry point manages the lifecycle of the local server and the UI window.
 
-### Configuration Steps
-1. Register a new application in the Microsoft Entra admin center.
-2. Set the platform to **Mobile and desktop applications**.
-3. Configure the redirect URI to `http://localhost:3500/auth/callback`.
-4. Enable **Allow public client flows**.
-5. Grant API permissions for `Mail.ReadWrite`, `Mail.Send`, and `User.Read`.
+```mermaid
+sequenceDiagram
+    participant User as User/OS
+    participant Desktop as desktop.py
+    participant Server as app.py (Flask)
+    participant UI as Webview/Browser
+    
+    User->>Desktop: Launch Application
+    Desktop->>Desktop: Setup Logging
+    Desktop->>Desktop: Check if Port 3500 is free
+    alt Port is Busy
+        Desktop-->>User: Show Error Dialog
+    else Port is Free
+        Desktop->>Server: Start Threaded Flask Server
+        Server-->>Desktop: Server Ready
+        Desktop->>UI: Create Window/Open Browser
+        UI->>Server: GET /
+        Server-->>UI: Render index.html
+    end
+```
 
-Sources: [README.md:92-104](README.md#L92-L104), [scripts/write_build_info.py:1-20](scripts/write_build_info.py#L1-L20)
+The application defaults to port `3500` but can be overridden using the `PORT` environment variable. 
 
-## Troubleshooting Installation
+Sources: [mailmaster/desktop.py:18-132](mailmaster/desktop.py#L18-L132), [mailmaster/config.py:53-53](mailmaster/config.py#L53)
 
-- **Port Conflict**: If port 3500 is occupied, set `PORT=3600` (or another value) in the `.env` file within the data folder.
-- **Verification Errors**: On macOS, use the "Open Anyway" button in System Settings. On Windows, click "More info" then "Run anyway".
-- **Execution Failures**: Check `mailmaster.log` in the data directory for detailed error messages.
+## Configuration and Data Storage
 
-Sources: [README.md:85-90](README.md#L85-L90), [mailmaster/desktop.py:12-17](mailmaster/desktop.py#L12-L17)
+MailMaster stores configuration, logs, and account metadata locally. It does not use a central server.
 
-MailMaster is designed to be a "zero-server" application, ensuring all email data remains on the user's local machine through a self-contained local server and desktop interface.
+### Data Directories
+The application selects a storage path based on the operating system:
+*  **macOS**: `~/Library/Application Support/MailMaster/`
+*  **Windows**: `%APPDATA%\MailMaster\`
+*  **Linux**: `~/.config/mailmaster/` or `$XDG_CONFIG_HOME/mailmaster/`
+
+Sources: [mailmaster/config.py:23-38](mailmaster/config.py#L23-L38)
+
+### Critical Files
+| File | Purpose |
+| :--- | :--- |
+| `accounts.json` | Stores the list of connected accounts and server settings. |
+| `token_cache.json` | Stores Microsoft OAuth tokens. |
+| `settings.json` | Stores user preferences such as email load limits. |
+| `mailmaster.log` | Contains application logs for troubleshooting. |
+| `.env` | (Optional) Overrides default configurations like `PORT` or `DEMO_MODE`. |
+
+Sources: [README.md:79-85](README.md#L79-L85), [mailmaster/config.py:64-67](mailmaster/config.py#L64-L67)
+
+## Microsoft App Registration
+
+To enable Outlook, Hotmail, or Microsoft 365 accounts, the application must be registered in the Microsoft Entra admin center. This registration provides the `CLIENT_ID` required for OAuth flows.
+
+### Registration Steps
+1. Create a **New registration** named `MailMaster`.
+2. Select **Accounts in any organizational directory and personal Microsoft accounts**.
+3. Under **Authentication**, add a **Mobile and desktop applications** platform with the redirect URI: `http://localhost:3500/auth/callback`.
+4. Set **Allow public client flows** to **Yes**.
+5. Add Delegated API permissions for Microsoft Graph: `Mail.ReadWrite`, `Mail.Send`, and `User.Read`.
+
+Sources: [README.md:104-118](README.md#L104-L118)
+
+### Injecting the Client ID
+For release builds, the `scripts/write_build_info.py` script is used to write the `CLIENT_ID` into `mailmaster/build_info.py`. This allows the application to authenticate against Microsoft without hardcoding secrets in the main logic.
+
+```bash
+# Example usage for build scripts
+python scripts/write_build_info.py [your-client-id]
+```
+
+Sources: [scripts/write_build_info.py:1-24](scripts/write_build_info.py#L1-L24)
+
+## Summary
+
+The MailMaster installation process provides a standalone desktop experience while maintaining a standard web-stack architecture internally. By running a local server and storing data in OS-specific application support directories, it ensures privacy and direct connectivity to mail providers. Developers can easily extend the system by running from source using the provided `run.sh` script and a valid Microsoft App Registration.
+
+Sources: [mailmaster/desktop.py:7-15](mailmaster/desktop.py#L7-L15), [README.md:76-77](README.md#L76-L77)

@@ -4,6 +4,6 @@ This directory contains AI-generated repository documentation maintained by cubi
 Treat the repository code as the source of truth when these docs disagree with implementation.
 
 Repository: applied-biosciences/mailmaster
-Wiki version: 1
-Source commit: 6ec409f90ebf35b31ae25cc834551fa6554b6d94
-Generated: 2026-12-04T04:31:14.888Z
+Wiki version: 2
+Source commit: 361d50095aaabba00afefa8f61ea2cb9bf24dc18
+Generated: 2026-12-04T06:15:12.574Z

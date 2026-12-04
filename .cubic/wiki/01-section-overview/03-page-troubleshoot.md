@@ -1,5 +1,5 @@
 ---
-title: "Troubleshooting Guide"
+title: "Troubleshooting"
 wiki_page_id: "page-troubleshoot"
 ---
 
@@ -9,135 +9,123 @@ wiki_page_id: "page-troubleshoot"
 The following files were used as context for generating this wiki page:
 
 - [README.md](README.md)
-- [mailmaster/app.py](mailmaster/app.py)
 - [mailmaster/desktop.py](mailmaster/desktop.py)
+- [mailmaster/app.py](mailmaster/app.py)
 - [mailmaster/config.py](mailmaster/config.py)
-- [mailmaster/imap_provider.py](mailmaster/imap_provider.py)
 - [mailmaster/static/app.js](mailmaster/static/app.js)
+- [mailmaster/imap_provider.py](mailmaster/imap_provider.py)
+- [mailmaster/unsubscribe.py](mailmaster/unsubscribe.py)
 
 </details>
 
-# Troubleshooting Guide
+# Troubleshooting
 
-This Troubleshooting Guide provides solutions for common issues encountered while using or developing MailMaster. It covers network connectivity, account authentication failures, and environment configuration errors.
+The troubleshooting system in MailMaster addresses connectivity, startup, and security issues across its local desktop environment and various email providers. It utilizes a combination of local log files, built-in diagnostic pings, and specific error messaging within the user interface to help you resolve common problems.
 
-The guide identifies specific symptoms and maps them to architectural components such as the local Flask server, the `imap_provider` module, and the desktop window management.
+Reliable operation depends on the local Flask server correctly binding to its designated port and establishing secure IMAP or Microsoft Graph connections. Errors are categorized into startup failures, account-specific connection issues, and security-related blocks.
 
-## Connection and Port Issues
+## Startup and Port Issues
 
-MailMaster operates as a local web server, usually on port 3500. If this port is occupied, the application cannot start its background service.
+MailMaster requires a specific local port (default 3500) to host its internal API and web interface. If this port is occupied, the application cannot start its local server.
 
-### Port Conflicts
-If you see the error **"Port 3500 is being used by another program"**, the application failed the `_port_free()` check in `desktop.py`. To resolve this:
-1. Identify and close the program using the port.
-2. Alternatively, change the port by setting the `PORT` environment variable in a `.env` file located in the `DATA_DIR`.
-3. If the port changes, you must update the Microsoft redirect URI to match the new port (e.g., `http://localhost:3600/auth/callback`).
+### Conflict Resolution
+If you see the error **"Port 3500 is being used by another program"**, you must either close the conflicting application or reconfigure MailMaster to use a different port. To change the port:
+1. Locate the data folder for your operating system.
+2. Create or edit a `.env` file in that folder.
+3. Add the line `PORT=3600` (or any other available port).
+4. Restart the application.
 
-Sources: [README.md:95-97](README.md#L95-L97), [mailmaster/desktop.py:101-104](mailmaster/desktop.py#L101-L104), [mailmaster/config.py:53](mailmaster/config.py#L53)
+Sources: [README.md:104-106](README.md#L104-L106), [mailmaster/config.py:44](mailmaster/config.py#L44)
 
-### Local Server Security
-MailMaster implements a guard to prevent Cross-Site Request Forgery (CSRF) and DNS rebinding attacks. Requests are rejected if:
-- The `Host` header is not `localhost` or `127.0.0.1`.
-- State-changing requests (POST, PUT, DELETE) lack the `X-MailMaster: 1` header.
-
-Sources: [mailmaster/app.py:44-52](mailmaster/app.py#L44-L52)
+### Startup Verification Flow
+The desktop entry point performs several checks before launching the interface.
 
 ```mermaid
 flowchart TD
-    Req[Incoming Request] --> Guard{guard_local_requests}
-    Guard -- Host not localhost --> Deny[Return 403 Forbidden]
-    Guard -- Method POST/PUT/DELETE --> Header{X-MailMaster Header?}
-    Header -- No --> Deny
-    Header -- Yes --> Allow[Process API Request]
-    Guard -- Host OK & GET --> Allow
+    Start[Launch MailMaster] --> PingCheck{Is server running?}
+    PingCheck -- Yes --> OpenUI[Open Window/Browser]
+    PingCheck -- No --> PortCheck{Is port free?}
+    PortCheck -- No --> ErrorDisp[Show Port Error]
+    PortCheck -- Yes --> StartSrv[Start Local Flask Server]
+    StartSrv --> Wait{Wait for Ping}
+    Wait -- Success --> OpenUI
+    Wait -- Timeout --> ErrorDisp
 ```
 
-The diagram shows the request validation logic performed by the local Flask server. Sources: [mailmaster/app.py:44-52](mailmaster/app.py#L44-L52)
+The application uses a `_ping()` function to verify if an existing MailMaster instance is already responding on the configured port. Sources: [mailmaster/desktop.py:73-81](mailmaster/desktop.py#L73-L81), [mailmaster/desktop.py:84-91](mailmaster/desktop.py#L84-L91)
 
-## Account Authentication Failures
+## Connection and Account Failures
 
-Authentication issues typically stem from incorrect credential types or missing provider configurations.
+Account connection issues usually stem from incorrect credentials or provider-specific security requirements. MailMaster distinguishes between IMAP failures and Microsoft authentication flows.
 
-### App Password Requirements
-Standard account passwords often fail for providers like Gmail, iCloud, and Yahoo. These services require **App Passwords** when 2-Step Verification is enabled.
+### Provider-Specific Requirements
+Most modern providers block standard passwords. You must use an **App Password** for the following providers:
+*  **Gmail**: Requires 2-Step Verification and a generated App Password.
+*  **iCloud**: Requires an App-Specific Password.
+*  **Yahoo**: Requires a generated App Password.
 
-| Provider | Requirement | Setup Link / Location |
-| :--- | :--- | :--- |
-| **Gmail** | App Password | [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) |
-| **iCloud** | App-specific Password | [account.apple.com](https://account.apple.com) Sign-In & Security |
-| **Yahoo** | App Password | Yahoo Account Security → Generate app password |
+Sources: [README.md:65-72](README.md#L65-L72), [mailmaster/static/app.js:5-10](mailmaster/static/app.js#L5-L10)
 
-Sources: [README.md:46-51](README.md#L46-L51), [mailmaster/static/app.js:5-8](mailmaster/static/app.js#L5-L8)
+### Diagnostic Information
+The application provides feedback through several channels:
+*  **UI Banners**: Errors detected during mail fetching appear at the top of the main window.
+*  **Account List**: The "Accounts" modal shows the specific error message returned by the provider for each account.
+*  **Logs**: Detailed technical errors are recorded in `mailmaster.log`.
 
-### Microsoft / Outlook Sign-in Issues
-If the Outlook button is disabled or fails, check the `CLIENT_ID` configuration.
-- Official builds include a built-in `CLIENT_ID`.
-- Custom builds require a `CLIENT_ID` in `mailmaster/build_info.py` or as an environment variable.
-- Sign-in happens in the system browser to reuse existing sessions. If the browser does not open, check the logs.
-
-Sources: [README.md:83-93](README.md#L83-L93), [mailmaster/app.py:130-135](mailmaster/app.py#L130-L135), [mailmaster/config.py:46-50](mailmaster/config.py#L46-L50)
-
-## Application Data and Logs
-
-When reporting issues that aren't solved by credential checks, you must examine the application logs and data files.
-
-### Data Locations
-MailMaster stores its configuration, logs, and token caches in platform-specific folders.
-
-- **macOS:** `~/Library/Application Support/MailMaster/`
-- **Windows:** `%APPDATA%\MailMaster\`
-- **Linux/Source:** Project root or `~/.config/mailmaster`
-
-Sources: [README.md:73-77](README.md#L73-L77), [mailmaster/config.py:32-41](mailmaster/config.py#L32-L41)
-
-### Key Data Files
-| File | Purpose |
+| OS | Log File Location |
 | :--- | :--- |
-| `mailmaster.log` | Records application errors and startup sequences. |
-| `accounts.json` | Stores the list of connected accounts (excluding passwords). |
-| `settings.json` | Stores message load limits (Max Inbox/Junk/Deleted). |
-| `token_cache.json` | Stores Microsoft OAuth session tokens. |
+| **macOS** | `~/Library/Application Support/MailMaster/mailmaster.log` |
+| **Windows** | `%APPDATA%\MailMaster\mailmaster.log` |
 
-Sources: [README.md:73-81](README.md#L73-L81), [mailmaster/config.py:58-61](mailmaster/config.py#L58-L61)
+Sources: [README.md:89-91](README.md#L89-L91), [mailmaster/static/app.js:207-210](mailmaster/static/app.js#L207-L210), [mailmaster/config.py:59](mailmaster/config.py#L59)
 
-## IMAP Provider Errors
-
-Connectivity errors during mail synchronization are handled in `imap_provider.py`. Common errors include timeout or folder discovery failures.
-
-### Folder Discovery
-MailMaster attempts to find Junk and Trash folders using IMAP flags (e.g., `\Junk`, `\Trash`) and then by common names. If a folder is missing, synchronization for that category will skip.
-Sources: [mailmaster/imap_provider.py:65-90](mailmaster/imap_provider.py#L65-L90)
-
-### Connection Sequence
-The following sequence diagram illustrates the connection and folder discovery flow for an IMAP account.
+### Connection Logic
 
 ```mermaid
 sequenceDiagram
-    participant App as app.py
-    participant Prov as imap_provider.py
-    participant Srv as IMAP Server
-    App->>Prov: connect(acc)
-    Prov->>Srv: IMAP4_SSL Connect
-    Srv-->>Prov: Connection OK
-    Prov->>Srv: login(user, pass)
-    Srv-->>Prov: Auth Success
-    App->>Prov: special_folders(M)
-    Prov->>Srv: LIST "" "*"
-    Srv-->>Prov: List of folders + flags
-    Note right of Prov: Matches flags or names<br/>(Junk, Trash, etc.)
+    participant UI as User Interface
+    participant Srv as Local Server
+    participant Prov as Email Provider
+    UI->>Srv: POST /api/accounts/imap
+    Srv->>Prov: IMAP SSL Connect/Login
+    Note right of Prov: Validates App Password
+    Prov-->>Srv: OK / NO (Authentication Failed)
+    Srv-->>UI: Success or 400 Error + Hint
 ```
 
-Sources: [mailmaster/imap_provider.py:39-90](mailmaster/imap_provider.py#L39-L90)
+Sources: [mailmaster/app.py:257-279](mailmaster/app.py#L257-L279), [mailmaster/imap_provider.py:30-41](mailmaster/imap_provider.py#L30-L41)
 
-## Diagnostic Procedures
+## Security and Browser Blocks
 
-If the application behavior is inconsistent, follow these steps:
+MailMaster includes protection mechanisms to prevent unauthorized access from external websites and to handle browser-related limitations.
 
-1. **Check Version:** Verify the version in the UI header matches the latest release.
-2. **Run with Browser:** If the window fails to render on Windows, run `MailMaster.exe --browser` to force the UI into your default web browser.
-3. **Inspect Logs:** Open `mailmaster.log` in the data directory and look for `ERROR` or `WARNING` entries related to `werkzeug` or `imaplib`.
-4. **Test Demo Mode:** Set `DEMO_MODE=1` in your `.env` file to verify if the UI and local server function correctly without external network dependencies.
+### Request Guarding
+To prevent Cross-Site Request Forgery (CSRF) or DNS-rebinding attacks, the local server validates every request:
+1. It verifies the `Host` header is either `localhost` or `127.0.0.1`.
+2. It requires a custom `X-MailMaster: 1` header for all state-changing methods (POST, PUT, DELETE).
 
-Sources: [README.md:98-100](README.md#L98-L100), [mailmaster/desktop.py:114-118](mailmaster/desktop.py#L114-L118), [mailmaster/config.py:56](mailmaster/config.py#L56)
+If these conditions are not met, the server returns a `403 Forbidden` response. Sources: [mailmaster/app.py:40-49](mailmaster/app.py#L40-L49)
 
-MailMaster relies on local storage and direct provider connections. Resolving port conflicts and ensuring the use of App Passwords fixes the majority of user-facing issues.
+### Browser Environment Issues
+When running in a standard web browser instead of the native desktop window:
+*  **Clipboard Access**: Browsers may block `navigator.clipboard.readText()`. If blocked, the UI prompts you to use keyboard shortcuts (Cmd+V/Ctrl+V).
+*  **Window Interaction**: The `--browser` flag allows you to bypass native window issues if the desktop environment fails to render the application.
+
+Sources: [mailmaster/static/app.js:37-43](mailmaster/static/app.js#L37-L43), [mailmaster/desktop.py:129-138](mailmaster/desktop.py#L129-L138)
+
+## Unsubscribe Troubleshooting
+
+Unsubscribe actions can fail if the sender does not provide standard headers or if the provider rejects the automated request.
+
+| Result Status | Meaning | Action Required |
+| :--- | :--- | :--- |
+| `done` | Successfully sent email or POST request. | No further action. |
+| `open_link` | Sender requires manual confirmation. | Click the "Confirm on their site" button. |
+| `failed` | No headers found or network error. | Use the manual link inside the email body. |
+
+Sources: [mailmaster/unsubscribe.py:52-73](mailmaster/unsubscribe.py#L52-L73), [mailmaster/static/app.js:341-352](mailmaster/static/app.js#L341-L352)
+
+### SSRF Protection
+The unsubscribe module prevents Server-Side Request Forgery (SSRF) by verifying that unsubscribe URLs resolve to public IP addresses. It blocks requests to private, loopback, or link-local networks to ensure the application does not probe your local network. Sources: [mailmaster/unsubscribe.py:31-45](mailmaster/unsubscribe.py#L31-L45)
+
+Effective troubleshooting involves checking the `mailmaster.log` for specific tracebacks and ensuring that provider-specific security settings, such as App Passwords, are correctly configured. By default, the application stores all configuration and logs in the local `DATA_DIR` to maintain user privacy. Sources: [README.md:108](README.md#L108), [mailmaster/config.py:27-37](mailmaster/config.py#L27-L37)

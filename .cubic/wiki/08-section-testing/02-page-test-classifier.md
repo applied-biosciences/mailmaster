@@ -1,5 +1,5 @@
 ---
-title: "Testing the Classifier"
+title: "Testing the Classifier Engine"
 wiki_page_id: "page-test-classifier"
 ---
 
@@ -8,102 +8,129 @@ wiki_page_id: "page-test-classifier"
 
 The following files were used as context for generating this wiki page:
 
-- [tests/test_classifier.py](tests/test_classifier.py)
 - [mailmaster/classifier.py](mailmaster/classifier.py)
-- [tests/test_imap.py](tests/test_imap.py)
+- [tests/test_classifier.py](tests/test_classifier.py)
 - [mailmaster/app.py](mailmaster/app.py)
 - [tests/test_app_demo.py](tests/test_app_demo.py)
+- [tests/test_imap.py](tests/test_imap.py)
 - [mailmaster/demo_data.py](mailmaster/demo_data.py)
 </details>
 
-# Testing the Classifier
+# Testing the Classifier Engine
 
-Testing the Classifier ensures that the MailMaster sorting engine accurately categorizes incoming emails into predefined buckets such as Priority, Transactions, and Promotions. The test suite validates the keyword-based logic, regex patterns for automated senders, and folder-level overrides that drive the organization of the user's unified inbox.
+Testing the Classifier Engine ensures that incoming emails are correctly sorted into predefined categories based on their content, headers, and folder locations. The engine uses a rules-based approach to analyze normalized message objects and assign them a category and a descriptive reason for that classification.
 
-The testing framework utilizes `pytest` to execute unit tests against the `classifier.py` logic and integration tests within the IMAP and API layers. These tests verify that metadata extracted from email headers—such as `List-Unsubscribe` or `Importance`—correctly influences the final classification result.
+The test suite validates the accuracy of these rules by simulating various email scenarios, including personal correspondence, automated notifications, marketing material, and transactions. These tests verify that the `classify` function correctly identifies keywords and metadata to maintain an organized inbox.
 
-## Classifier Logic and Categories
+## Classification Logic and Categories
 
-The system sorts every email into one of eight specific categories. Tests verify that the `CATEGORIES` list remains consistent and that the `classify()` function returns the correct category name and a descriptive reason for its decision.
+The system sorts emails into eight distinct categories. The `classify` function evaluates a message against a sequence of rules, returning the first matching category.
 
-| Category | Description | Source |
-| :--- | :--- | :--- |
-| **Priority** | Emails from real people or marked with high importance. | `classifier.py:53` |
-| **Transactions** | Receipts, invoices, and shipping updates. | `classifier.py:56` |
-| **Updates** | Security alerts, sign-in notifications, and account reminders. | `classifier.py:65` |
-| **Promotions** | Marketing emails containing keywords like "sale" or "discount". | `classifier.py:60` |
-| **Mailing List** | Newsletters identified by unsubscribe headers or bulk precedence. | `classifier.py:63` |
-| **Unclassified** | Automated emails that do not match specific keyword rules. | `classifier.py:67` |
-| **Junk** | Emails found in the server's "Junk" or "Spam" folders. | `classifier.py:46` |
-| **Deleted Mail** | Emails found in the server's "Trash" or "Deleted" folders. | `classifier.py:44` |
+| Category | Description |
+| :--- | :--- |
+| **Priority** | High-importance emails or direct correspondence from people. |
+| **Transactions** | Receipts, invoices, shipping updates, and billing information. |
+| **Updates** | Security alerts, sign-in notifications, and account reminders. |
+| **Promotions** | Sales, discounts, and marketing offers. |
+| **Mailing List** | Newsletters and list-based emails containing unsubscribe headers. |
+| **Unclassified** | Automated emails with no clear topic or emails filed under "Other" by Outlook. |
+| **Junk** | Emails found in the Junk or Spam folder. |
+| **Deleted Mail** | Emails found in the Deleted Items or Trash folder. |
 
-Sources: [mailmaster/classifier.py:7-10](mailmaster/classifier.py#L7-L10), [tests/test_classifier.py:14-16](tests/test_classifier.py#L14-L16)
+Sources: [mailmaster/classifier.py:6](mailmaster/classifier.py#L6) , [tests/test_classifier.py:12-14](tests/test_classifier.py#L12-L14)
 
-## Testing Architecture
+### Classification Flow
 
-The testing architecture for the classifier spans from isolated unit tests of the classification function to full system integration tests using simulated IMAP servers and demo data.
-
-### Classification Data Flow
-
-The following diagram illustrates how raw message data is transformed and evaluated by the classifier during testing.
+The classifier follows a specific order of operations to determine the correct category. Folder-based rules take precedence, followed by importance flags, and then keyword matching.
 
 ```mermaid
 flowchart TD
-    A[Raw Email Headers/Body] --> B[Normalization]
-    B --> C{Folder Check}
-    C -- Junk/Deleted --> D[Assign Fixed Category]
-    C -- Inbox --> E{Keyword/Header Analysis}
-    E -- Matches Transaction Words --> F[Transactions]
-    E -- Matches Promo Words --> G[Promotions]
-    E -- List-Unsubscribe Present --> H[Mailing List]
-    E -- No Match & Automated --> I[Unclassified]
-    E -- Default --> J[Priority]
+    Start[Normalized Message] --> FolderCheck{Folder Check}
+    FolderCheck -->|deleted| Deleted[Deleted Mail]
+    FolderCheck -->|junk| Junk[Junk]
+    FolderCheck -->|inbox/other| Flags{Flags/High Importance}
+    
+    Flags -->|Yes| Priority[Priority]
+    Flags -->|No| TransCheck{Transaction Keywords}
+    
+    TransCheck -->|Match| Transactions[Transactions]
+    TransCheck -->|No Match| PromoCheck{Promotion Keywords}
+    
+    PromoCheck -->|Match| Promotions[Promotions]
+    PromoCheck -->|No Match| ListCheck{Unsubscribe Headers}
+    
+    ListCheck -->|Yes| MailingList[Mailing List]
+    ListCheck -->|No| AutoCheck{Automated Sender}
+    
+    AutoCheck -->|Match| UpdateCheck{Update Keywords}
+    UpdateCheck -->|Match| Updates[Updates]
+    UpdateCheck -->|No Match| Unclassified[Unclassified]
+    
+    AutoCheck -->|No Match| OutlookCheck{Outlook Focused?}
+    OutlookCheck -->|Focused| Priority
+    OutlookCheck -->|Other| Unclassified
+    OutlookCheck -->|None| Priority
 ```
 
-The diagram shows the decision tree implemented in `mailmaster/classifier.py` and validated by `tests/test_classifier.py`.
+Sources: [mailmaster/classifier.py:38-75](mailmaster/classifier.py#L38-L75)
 
-Sources: [mailmaster/classifier.py:42-75](mailmaster/classifier.py#L42-L75), [tests/test_classifier.py:4-10](tests/test_classifier.py#L4-L10)
+## Unit Testing of Rules
 
-## Unit Testing Rules
+Unit tests utilize a helper function `msg()` to create normalized message dictionaries with default values. This allows tests to focus on specific attributes such as subjects, headers, or sender addresses.
 
-Unit tests in `tests/test_classifier.py` use a helper function `msg()` to create normalized message dictionaries. These tests isolate the classification logic from network concerns.
+### Keyword and Header Validation
+Tests confirm that specific keywords in the subject or body trigger the correct classification.
+*  **Transactions:** Mentions of "receipt", "invoice", or "order".
+*  **Promotions:** "40% off" combined with a `list-unsubscribe` header.
+*  **Mailing List:** Presence of `list-id` or `list-unsubscribe` headers.
+*  **Updates:** Security-related keywords like "New sign-in" from automated addresses.
 
-### Keyword Matching
-Tests confirm that specific keywords in the subject or preview trigger the correct category:
-*  **Transactions**: Triggers on "Your receipt from Uber".
-*  **Promotions**: Triggers on "40% off everything" when a `list-unsubscribe` header is present.
-*  **Updates**: Triggers on "New sign-in to your account" from a `no-reply` address.
+### Automated vs. Personal Senders
+The engine distinguishes between automated systems and human senders. An `AUTOMATED_SENDER` regex identifies common system prefixes like `no-reply@` or `notifications@`. If an automated sender does not match "Update" or "Transaction" keywords, it is relegated to "Unclassified".
 
-Sources: [tests/test_classifier.py:23-28](tests/test_classifier.py#L23-L28), [mailmaster/classifier.py:12-32](mailmaster/classifier.py#L12-L32)
+Sources: [tests/test_classifier.py:4-10](tests/test_classifier.py#L4-L10), [tests/test_classifier.py:21-30](tests/test_classifier.py#L21-L30), [mailmaster/classifier.py:31-34](mailmaster/classifier.py#L31-L34)
 
-### Automated Sender Detection
-The classifier uses a regular expression `AUTOMATED_SENDER` to identify non-personal accounts. Tests verify that senders like `no-reply@dropbox.com` are identified as automated, which prevents them from being classified as "Priority" even if they lack other markers.
+## Integration with Data Providers
 
-Sources: [mailmaster/classifier.py:34-36](mailmaster/classifier.py#L34-L36), [tests/test_classifier.py:32-33](tests/test_classifier.py#L32-L33)
+Testing also covers how the classifier interacts with data providers like IMAP. The `fetch_and_classify` test in `test_imap.py` demonstrates the end-to-end flow of fetching raw bytes, normalizing them, and applying classification.
 
-## Integration Testing
+```mermaid
+sequenceDiagram
+    participant T as Test Suite
+    participant I as IMAP Provider
+    participant C as Classifier
+    T->>I: fetch(account, limits)
+    I->>I: Normalize raw email bytes
+    I->>C: classify(normalized_msg)
+    C-->>I: (category, reason)
+    I-->>T: List of categorized messages
+```
 
-Integration tests verify that the classifier works correctly when receiving real data from the IMAP provider or the internal API.
+The system handles specific IMAP folder attributes to ensure folder-based classification works across different providers (e.g., Gmail's `[Gmail]/Spam` mapping to the `junk` internal folder).
 
-### IMAP Integration
-`tests/test_imap.py` uses a `FakeIMAP` class to simulate a Gmail server. It verifies that fetched messages are correctly passed to the classifier. For example, a message with a `List-Unsubscribe` header is fetched and successfully asserted as "Promotions".
+Sources: [tests/test_imap.py:84-93](tests/test_imap.py#L84-L93), [mailmaster/app.py:65-68](mailmaster/app.py#L65-L68)
 
-Sources: [tests/test_imap.py:65-74](tests/test_imap.py#L65-L74), [mailmaster/app.py:59-64](mailmaster/app.py#L59-L64)
+## Integration Testing via Demo Mode
 
-### Demo Mode Validation
-In `DEMO_MODE`, the system uses `mailmaster/demo_data.py` to populate the UI. `tests/test_app_demo.py` performs end-to-end API checks to ensure that the `/api/summary` endpoint returns items with the expected classifications, such as "Unclassified" for specific automated samples.
+The `test_app_demo.py` suite performs end-to-end API checks using `demo_data.py`. This verifies that the `/api/summary` endpoint correctly reports categories for a set of pre-defined sample emails.
 
-Sources: [tests/test_app_demo.py:27-31](tests/test_app_demo.py#L27-L31), [mailmaster/demo_data.py:19-45](mailmaster/demo_data.py#L19-L45)
+```python
+def test_summary(client):
+    d = client.get("/api/summary").json
+    assert len(d["accounts"]) == 3 and "Deleted Mail" in d["categories"]
+    # Verifies the distribution of categories in demo data
+    assert counts(client)["Deleted Mail"] == 2
+    assert counts(client)["Unclassified"] == 1
+```
 
-## Test Configuration
+Sources: [tests/test_app_demo.py:27-31](tests/test_app_demo.py#L27-L31), [mailmaster/demo_data.py:15-38](mailmaster/demo_data.py#L15-L38)
 
-Tests are executed via `pytest`. Environment variables are set in `tests/conftest.py` to ensure the application runs in a safe, isolated state.
+## Summary of Test Coverage
 
-| Variable | Value | Purpose |
-| :--- | :--- | :--- |
-| `DEMO_MODE` | `1` | Disables real network calls and uses sample data. |
-| `MAILMASTER_DATA` | `tempfile.mkdtemp()` | Redirects data storage to a temporary directory. |
+The testing infrastructure for the Classifier Engine covers:
+1.  **Rule Accuracy:** Direct unit tests for the `classify` logic.
+2.  **Edge Cases:** Handling of "Unclassified" mail and Outlook's "Focused" vs. "Other" inbox status.
+3.  **End-to-End Flow:** Integration from raw IMAP fetch to the final API response.
+4.  **Keyword Robustness:** Verification of `TRANSACTION_WORDS`, `PROMO_WORDS`, and `UPDATE_WORDS` effectiveness.
 
-Sources: [tests/conftest.py:5-9](tests/conftest.py#L5-L9), [README.md:144-147](README.md#L144-L147)
-
-The testing suite ensures that as keyword lists in `classifier.py` are tuned, the core logic for high-priority personal mail and automated notifications remains reliable across all supported providers.
+Sources: [tests/test_classifier.py](tests/test_classifier.py), [tests/test_app_demo.py](tests/test_app_demo.py), [tests/test_imap.py](tests/test_imap.py)

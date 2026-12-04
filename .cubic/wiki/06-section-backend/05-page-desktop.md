@@ -18,104 +18,103 @@ The following files were used as context for generating this wiki page:
 
 # Desktop App Bootstrapper
 
-The Desktop App Bootstrapper initializes the MailMaster local environment, manages the backend server lifecycle, and provides the user interface through either a native window or a web browser. It ensures that the application has a valid data directory, handles port availability, and sets up a bridge for system-level operations like clipboard management.
+The Desktop App Bootstrapper initializes the MailMaster environment by starting a local Flask server and launching a graphical user interface. It manages application logging, directory creation, port availability checks, and provides a bridge between the web-based frontend and the host operating system's clipboard.
 
-Sources: [mailmaster/desktop.py:1-10](mailmaster/desktop.py#L1-L10), [mailmaster/config.py:20-40](mailmaster/config.py#L20-L40)
+Sources: [mailmaster/desktop.py:1-9](mailmaster/desktop.py#L1-L9), [mailmaster/app.py:1-5](mailmaster/app.py#L1-L5), [README.md:143-145](README.md#L143-L145)
 
-## Startup Logic and Lifecycle
+## Initialization Logic
 
-The `main()` function in `desktop.py` serves as the entry point for the desktop application. It coordinates logging setup, server instantiation, and window creation.
+The bootstrapper performs several checks before launching the interface. It ensures the data directory exists, configures logging to a file for packaged builds, and verifies that the application port is not occupied by another process. If the port is busy, the bootstrapper displays a native error window and terminates.
 
-1.  **Logging Setup**: Redirects `stdout` and `stderr` to a log file if the application is frozen (packaged).
-2.  **Server Verification**: Checks if a MailMaster server is already running on the configured port using a ping mechanism.
-3.  **Port Validation**: Confirms the target port is free before attempting to bind the local server.
-4.  **UI Initialization**: Attempts to create a native window using `webview`; if this fails or the user requests it via flags, it falls back to the default system web browser.
+Sources: [mailmaster/desktop.py:100-115](mailmaster/desktop.py#L100-L115), [mailmaster/config.py:32-33](mailmaster/config.py#L32-L33)
 
-Sources: [mailmaster/desktop.py:102-132](mailmaster/desktop.py#L102-L132), [mailmaster/desktop.py:16-24](mailmaster/desktop.py#L16-L24)
+### Startup Flow Diagram
 
-### Application Bootstrapping Flow
-The following diagram illustrates the sequence of operations performed during application startup.
+The following diagram illustrates the sequential steps taken by `mailmaster/desktop.py` to start the application.
 
 ```mermaid
 flowchart TD
-    Start[Start main] --> Logs[Setup Logging]
-    Logs --> Ping{Server running?}
-    Ping -- No --> PortFree{Port free?}
-    Ping -- Yes --> UI[Determine UI Method]
-    PortFree -- No --> Error[Show Error Modal]
-    PortFree -- Yes --> StartServer[Start Local Flask Server]
+    Start[main] --> Log[_setup_logging]
+    Log --> Ping{_ping server?}
+    Ping -- No --> PortFree{_port_free?}
+    Ping -- Yes --> UI[Determine UI Type]
+    PortFree -- No --> Error[show_error]
+    PortFree -- Yes --> StartServer[_start_server]
     StartServer --> UI
-    UI -- Native Window --> Webview[Create webview window]
-    UI -- Browser Flag --> Browser[Open webbrowser]
-    Webview -- Failure --> Browser
+    UI -- --browser --> OpenBrowser[webbrowser.open]
+    UI -- native --> OpenWindow[webview.create_window]
+    OpenWindow -- Fail --> OpenBrowser
 ```
 
-Sources: [mailmaster/desktop.py:102-137](mailmaster/desktop.py#L102-L137)
+Sources: [mailmaster/desktop.py:99-130](mailmaster/desktop.py#L99-L130)
 
-## Local Server Management
+## Server and Environment Configuration
 
-The bootstrapper starts a threaded Flask server bound to `127.0.0.1` to ensure it only accepts local requests. The server remains active as long as the main application thread or the native window is open.
+The bootstrapper relies on the `config.py` module to resolve file paths and network settings. It distinguishes between "frozen" builds (packaged executables) and source-code execution to determine where to store user data like `accounts.json` and `mailmaster.log`.
 
-*  **Ping Mechanism**: The `_ping()` function sends a request to `/api/ping` to verify the application name and version.
-*  **Daemon Threading**: The server runs in a daemon thread, allowing it to exit automatically when the primary process terminates.
-*  **Retry Logic**: After starting the server, the bootstrapper polls the `/api/ping` endpoint for up to 10 seconds to ensure the server is ready before launching the UI.
-
-Sources: [mailmaster/desktop.py:61-70](mailmaster/desktop.py#L61-L70), [mailmaster/desktop.py:79-90](mailmaster/desktop.py#L79-L90)
-
-## Clipboard API Bridge
-
-Because native web views on some platforms (notably macOS) do not consistently pass standard keyboard shortcuts for clipboard operations, the bootstrapper provides a `ClipboardApi` class exposed to the frontend via a Javascript bridge.
-
-| Method | Platform | Implementation Detail |
+| Component | Path / Value (macOS) | Path / Value (Windows) |
 | :--- | :--- | :--- |
-| `read_clipboard` | macOS | Executes `pbpaste` command |
-| `read_clipboard` | Windows | Executes PowerShell `Get-Clipboard -Raw` |
-| `write_clipboard` | macOS | Executes `pbcopy` command |
-| `write_clipboard` | Windows | Executes `clip` command |
+| **Data Directory** | `~/Library/Application Support/MailMaster` | `%APPDATA%\MailMaster` |
+| **Log File** | `DATA_DIR/mailmaster.log` | `DATA_DIR\mailmaster.log` |
+| **Default Port** | 3500 | 3500 |
+| **Token Cache** | `DATA_DIR/token_cache.json` | `DATA_DIR\token_cache.json` |
 
-Sources: [mailmaster/desktop.py:27-58](mailmaster/desktop.py#L27-L58), [mailmaster/static/app.js:41-55](mailmaster/static/app.js#L41-L55)
+Sources: [mailmaster/config.py:20-56](mailmaster/config.py#L20-L56), [README.md:104-107](README.md#L104-L107)
 
-### Clipboard Interaction Sequence
-This diagram shows how the frontend interacts with the Python backend to perform clipboard actions in the desktop window.
+## Native Bridge and Clipboard API
 
-```mermaid
-sequenceDiagram
-    participant JS as Javascript (app.js)
-    participant Bridge as pywebview API
-    participant Py as Python (desktop.py)
-    participant OS as OS Clipboard
-    
-    JS->>Bridge: read_clipboard()
-    Bridge->>Py: read_clipboard()
-    Py->>OS: Execute pbpaste/PowerShell
-    OS-->>Py: Return text
-    Py-->>Bridge: Return string
-    Bridge-->>JS: Return data
+Because native web views on macOS do not always pass standard keyboard shortcuts (like Cmd+V or Cmd+C) to the page, the bootstrapper implements a `ClipboardApi` class. This class exposes Python-level system commands to the JavaScript frontend via a `js_api` bridge.
+
+```python
+class ClipboardApi:
+    def read_clipboard(self):
+        try:
+            if sys.platform == "darwin":
+                return subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=5).stdout
+            if os.name == "nt":
+                r = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+                                   capture_output=True, text=True, timeout=5,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                return r.stdout.rstrip("\r\n")
+        except Exception as e:
+            logging.warning("Clipboard read failed: %s", e)
+        return ""
 ```
 
-Sources: [mailmaster/desktop.py:27-43](mailmaster/desktop.py#L27-L43), [mailmaster/static/app.js:46-48](mailmaster/static/app.js#L46-L48)
+Sources: [mailmaster/desktop.py:32-58](mailmaster/desktop.py#L32-L58)
 
-## Configuration and Environment
+### UI Integration
 
-The bootstrapper relies on `config.py` to determine paths and network settings. It prioritizes environment variables, then `.env` files in the data directory.
+The frontend detects if it is running inside the native app window by checking for `window.pywebview.api`. If present, it intercepts keyboard events for "V", "C", "X", and "A" to call the Python clipboard methods instead of the standard `navigator.clipboard` API.
 
-*  **Data Directory**: Located at `~/Library/Application Support/MailMaster` on macOS and `%APPDATA%\MailMaster` on Windows.
-*  **Port Configuration**: Defaults to port `3500`, but can be overridden via the `PORT` environment variable.
-*  **Frozen State**: Detects if the app is running as a PyInstaller bundle using `sys.frozen`.
+Sources: [mailmaster/static/app.js:31-62](mailmaster/static/app.js#L31-L62)
 
-Sources: [mailmaster/config.py:10-40](mailmaster/config.py#L10-L40), [README.md:120-128](README.md#L120-L128)
+## UI Rendering Modes
 
-## Security Guards
+The bootstrapper supports two primary rendering modes:
 
-The `app.py` module includes a mandatory check for all incoming requests to protect the local server from cross-site request forgery (CSRF) and DNS rebinding attacks.
+1.  **Native Window**: Uses the `pywebview` library to create a dedicated application window with a minimum size of 900x600 pixels.
+2.  **Browser Fallback**: Occurs if `pywebview` fails to initialize, if the `--browser` flag is passed, or if the `MAILMASTER_BROWSER=1` environment variable is set. In this mode, the app opens the user's default web browser.
 
-1.  **Host Validation**: Rejects any request where the host is not `localhost` or `127.0.0.1`.
-2.  **Header Requirement**: Requires a custom `X-MailMaster: 1` header for all state-changing methods (POST, PUT, PATCH, DELETE).
+Sources: [mailmaster/desktop.py:117-130](mailmaster/desktop.py#L117-L130), [README.md:118-119](README.md#L118-L119)
 
-Sources: [mailmaster/app.py:38-46](mailmaster/app.py#L38-L46), [tests/test_app_demo.py:46-52](tests/test_app_demo.py#L46-L52)
+## Execution from Source
 
-## Error Handling
+For development, a `run.sh` script (or `run.bat` on Windows) automates the bootstrapping process. It creates a virtual environment, installs requirements, and executes `mailmaster/desktop.py`.
 
-If the application cannot bind to the required port, it displays a native error modal using `webview`. This modal provides immediate feedback to the user before the application terminates.
+```bash
+#!/bin/bash
+# Run MailMaster from source (macOS / Linux). Usage: bash run.sh [--browser]
+cd "$(dirname "$0")"
+if [ ! -d .venv ]; then
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -q -r requirements.txt
+fi
+.venv/bin/python mailmaster/desktop.py "$@"
+```
 
-Sources: [mailmaster/desktop.py:93-100](mailmaster/desktop.py#L93-L100)
+Sources: [run.sh:1-10](run.sh#L1-L10), [README.md:143-145](README.md#L143-L145)
+
+The Desktop App Bootstrapper ensures the local environment is correctly configured so that all mail data remains strictly on the user's computer, maintaining the privacy-centric architecture of the project.
+
+Sources: [README.md:12](README.md#L12), [mailmaster/app.py:1-5](mailmaster/app.py#L1-L5)

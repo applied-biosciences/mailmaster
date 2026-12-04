@@ -13,143 +13,152 @@ The following files were used as context for generating this wiki page:
 - [mailmaster/app.py](mailmaster/app.py)
 - [mailmaster/desktop.py](mailmaster/desktop.py)
 - [mailmaster/classifier.py](mailmaster/classifier.py)
-- [mailmaster/config.py](mailmaster/config.py)
 - [mailmaster/imap_provider.py](mailmaster/imap_provider.py)
 - [mailmaster/unsubscribe.py](mailmaster/unsubscribe.py)
+- [mailmaster/config.py](mailmaster/config.py)
 </details>
 
 # Introduction to MailMaster
 
-MailMaster is a cross-platform desktop application that consolidates and organizes email from multiple providers into a single interface. It connects directly to email providers without an intermediary server, ensuring all mail data remains on the user's local computer. The application supports Outlook, Gmail, iCloud, Yahoo, and standard IMAP accounts, offering features such as automated classification, bulk deletion, and one-click unsubscription. 
+MailMaster is a desktop application that consolidates multiple email accounts—including Outlook, Gmail, iCloud, and Yahoo—into a single interface for cleaning and organization. The application connects directly to email providers from the user's computer, ensuring that mail data is not stored on external MailMaster servers. Key functionalities include automated mail sorting, bulk deletion, and simplified unsubscription from mailing lists.
 
-Sources: [README.md:1-15](README.md#L1-L15), [mailmaster/app.py:1-5](mailmaster/app.py#L1-L5), [mailmaster/desktop.py:1-5](mailmaster/desktop.py#L1-L5)
+Sources: [README.md:1-15](README.md#L1-L15), [mailmaster/app.py:1-4](mailmaster/app.py#L1-L4)
+
+The system follows a local client-server architecture. A Python-based backend server runs on `localhost:3500` (by default) and provides a REST API to a frontend interface rendered in a native desktop window or a standard web browser.
+
+Sources: [mailmaster/desktop.py:17-18](mailmaster/desktop.py#L17-L18), [mailmaster/app.py:1-6](mailmaster/app.py#L1-L6)
 
 ## System Architecture
 
-MailMaster utilizes a hybrid architecture combining a Python-based backend server with a web-based frontend. The application consists of a local Flask web server and a native desktop window (provided by `pywebview`) that renders the interface.
+MailMaster operates as a local web service. The `desktop.py` module initializes the application by starting a Flask-based server and opening a GUI window using `pywebview`. If a native window cannot be created, it falls back to the system's default web browser.
 
-```mermaid
-flowchart TD
-    subgraph Desktop_Client["Desktop Client (Local Computer)"]
-        UI[Web Interface / pywebview]
-        Server[Flask Web Server]
-        Storage[Local File Storage / OS Keychain]
-    end
+Sources: [mailmaster/desktop.py:110-130](mailmaster/desktop.py#L110-L130), [mailmaster/app.py:24-26](mailmaster/app.py#L24-L26)
 
-    subgraph Providers["Email Providers"]
-        MS[Microsoft Graph API]
-        IMAP[IMAP/SMTP Servers]
-    end
-
-    UI <-->|Local API Requests| Server
-    Server <-->|OAuth/IMAP/SMTP| Providers
-    Server <-->|Store Accounts/Settings| Storage
-```
-
-This diagram illustrates the local execution environment of MailMaster and its direct connections to external email services.
-Sources: [mailmaster/desktop.py:6-14](mailmaster/desktop.py#L6-L14), [mailmaster/app.py:27-32](mailmaster/app.py#L27-L32), [README.md:11-13](README.md#L11-L13)
-
-### Core Components
-
-The application logic is distributed across several specialized modules:
+### Component Overview
 
 | Component | Responsibility |
-|---|---|
-| `desktop.py` | Entry point. Starts the local server and manages the application window. |
-| `app.py` | Web server and internal REST API handler. |
-| `classifier.py` | Provides sorting rules to categorize emails based on keywords and headers. |
-| `imap_provider.py` | Handles communication with Gmail, iCloud, Yahoo, and IMAP servers. |
-| `ms_provider.py` | Interfaces with Microsoft Graph for Outlook/Microsoft 365 accounts. |
-| `unsubscribe.py` | Processes List-Unsubscribe headers for automated unsubscription logic. |
+| :--- | :--- |
+| **Desktop Wrapper** (`desktop.py`) | Manages the application lifecycle, starts the local server, and provides a native window interface. |
+| **API Server** (`app.py`) | Handles HTTP requests, manages the `STORE` of cached messages, and coordinates between providers. |
+| **Providers** (`imap_provider.py`, `ms_provider.py`) | Interface with specific mail protocols (IMAP/SMTP) or APIs (Microsoft Graph) to fetch and modify mail. |
+| **Classifier** (`classifier.py`) | Applies heuristic rules to categorize incoming emails based on headers and content. |
+| **Unsubscribe Engine** (`unsubscribe.py`) | Parses `List-Unsubscribe` headers and executes unsubscription via HTTP or mailto links. |
 
-Sources: [README.md:135-146](README.md#L135-L146), [mailmaster/app.py:10-25](mailmaster/app.py#L10-L25)
+Sources: [README.md:162-175](README.md#L162-L175), [mailmaster/app.py:1-20](mailmaster/app.py#L1-L20)
 
-## Data Flow and Storage
+### Application Startup Flow
 
-MailMaster does not store full email contents permanently; it maintains a localized state of fetched messages in memory.
-
-### Application Initialization
-When you start `desktop.py`, the system checks if the predefined port (default 3500) is free. If the port is available, it starts a daemonized Flask thread. The desktop window initializes and points to `http://localhost:3500`.
-
-Sources: [mailmaster/desktop.py:68-84](mailmaster/desktop.py#L68-L84), [mailmaster/config.py:53](mailmaster/config.py#L53)
-
-### Storage Locations
-Sensitive data like passwords are stored in system-level managers rather than plain text.
-
-*  **Configuration Files:** Accounts (`accounts.json`), settings (`settings.json`), and logs (`mailmaster.log`) are stored in the application data folder (`~/Library/Application Support/MailMaster/` on macOS or `%APPDATA%\MailMaster\` on Windows).
-*  **Credentials:** Gmail/IMAP passwords reside in the macOS Keychain or Windows Credential Manager.
-*  **Tokens:** Microsoft OAuth tokens are cached in `token_cache.json`.
-
-Sources: [README.md:73-81](README.md#L73-L81), [mailmaster/config.py:22-38](mailmaster/config.py#L22-L38)
-
-## Email Classification Logic
-
-The `classifier.py` module sorts incoming messages into eight distinct categories. It analyzes the subject line, message headers (like `List-ID`), and a body preview.
+The following diagram illustrates the startup sequence when a user launches the application:
 
 ```mermaid
-flowchart TD
-    A[New Message] --> B{In Junk Folder?}
-    B -- Yes --> Junk[Junk]
-    B -- No --> C{In Trash Folder?}
-    C -- Yes --> Trash[Deleted Mail]
-    C -- No --> D{Important/Flagged?}
-    D -- Yes --> Priority[Priority]
-    D -- No --> E{Match Transaction Keywords?}
-    E -- Yes --> Trans[Transactions]
-    E -- No --> F{Match Promo Keywords?}
-    F -- Yes --> Promo[Promotions]
-    F -- No --> G{Has Unsubscribe Header?}
-    G -- Yes --> List[Mailing List]
-    G -- No --> H[Unclassified]
+sequenceDiagram
+    participant User
+    participant Desktop as desktop.py
+    participant Server as app.py
+    participant WebView as pywebview Window
+
+    User->>Desktop: Launch App
+    Desktop->>Desktop: Setup Logging
+    Desktop->>Desktop: Check Port 3500
+    Desktop->>Server: Start Flask Server
+    Server->>Server: Initialize API Routes
+    Desktop->>Desktop: Ping /api/ping
+    Desktop->>WebView: Create Window (URL: localhost:3500)
+    WebView->>Server: GET /
+    Server-->>WebView: Render index.html
 ```
 
-The classification flow prioritizes folder status and explicit user priority flags before applying keyword-based rules.
-Sources: [mailmaster/classifier.py:5-48](mailmaster/classifier.py#L5-L48)
+Sources: [mailmaster/desktop.py:90-135](mailmaster/desktop.py#L90-L135), [mailmaster/app.py:340-345](mailmaster/app.py#L340-L345)
 
-### Classification Criteria examples
-*  **Transactions:** Triggered by words like "receipt", "invoice", "shipped", or "statement".
-*  **Updates:** Triggered by "security alert", "password", or "verify" from automated senders.
-*  **Promotions:** Triggered by "% off", "sale", or "coupon".
+## Mail Classification Logic
 
-Sources: [mailmaster/classifier.py:10-26](mailmaster/classifier.py#L10-L26)
+The `classifier.py` module automatically sorts messages into eight specific categories. It evaluates the `folder` metadata, `headers`, `subject`, and `preview` text of each normalized message.
+
+Sources: [mailmaster/classifier.py:1-7](mailmaster/classifier.py#L1-L7)
+
+### Categorization Rules
+
+Classification follows a hierarchical priority:
+1.  **Folder-based**: Messages in "Trash" become `Deleted Mail`; messages in "Spam" become `Junk`.
+2.  **Importance**: Flagged messages or those with "high" importance headers become `Priority`.
+3.  **Keywords**: The system searches for specific strings in the subject and body.
+  *  **Transactions**: Keywords like "receipt", "invoice", "order".
+  *  **Promotions**: Keywords like "% off", "sale", "discount".
+4.  **Structural Headers**: Messages containing `list-unsubscribe` or `list-id` headers are categorized as `Mailing List`.
+5.  **Automated Patterns**: If the sender address matches patterns like `no-reply@` or `notifications@`, the email is marked as `Updates` (if keywords match) or `Unclassified`.
+
+Sources: [mailmaster/classifier.py:38-75](mailmaster/classifier.py#L38-L75)
+
+## Data Connectivity and Providers
+
+MailMaster connects to accounts via two primary methods: the Microsoft Graph API for Outlook accounts and the IMAP/SMTP protocols for Gmail, iCloud, Yahoo, and other providers.
+
+Sources: [README.md:20-30](README.md#L20-L30), [mailmaster/app.py:50-55](mailmaster/app.py#L50-L55)
+
+### IMAP Provider Implementation
+The `imap_provider.py` module uses `imaplib` to fetch messages and `smtplib` to send unsubscription emails. It includes presets for common providers to simplify configuration.
+
+```python
+PRESETS = {
+    "gmail":  {"label": "Gmail",  "imap_host": "imap.gmail.com",      "imap_port": 993, "smtp_host": "smtp.gmail.com",      "smtp_port": 465},
+    "icloud": {"label": "iCloud", "imap_host": "imap.mail.me.com",    "imap_port": 993, "smtp_host": "smtp.mail.me.com",    "smtp_port": 587},
+    "yahoo":  {"label": "Yahoo",  "imap_host": "imap.mail.yahoo.com", "imap_port": 993, "smtp_host": "smtp.mail.yahoo.com", "smtp_port": 465},
+}
+```
+
+Sources: [mailmaster/imap_provider.py:14-19](mailmaster/imap_provider.py#L14-L19)
+
+### Authentication and Security
+*  **Microsoft Sign-in**: Reuses existing browser sessions for OAuth2 authentication. It requires a `CLIENT_ID` registered in the Microsoft Entra portal.
+*  **App Passwords**: For Gmail, iCloud, and Yahoo, the system requires "app-specific passwords" rather than primary account passwords.
+*  **Local Security**: The Flask server validates the `X-MailMaster: 1` header on all mutation requests (POST/DELETE) to prevent Cross-Site Request Forgery (CSRF) from external browser tabs.
+
+Sources: [README.md:31-45](README.md#L31-L45), [mailmaster/app.py:34-45](mailmaster/app.py#L34-L45), [CHANGELOG.md:40-42](CHANGELOG.md#L40-L42)
 
 ## Unsubscribe Module
 
-The `unsubscribe.py` module supports RFC 2369 and RFC 8058 standards to provide a unified unsubscription experience.
+The `unsubscribe.py` module implements RFC 2369 and RFC 8058 standards to provide a unified unsubscription experience.
 
-1.  **Parsing:** The system extracts URLs and mailto links from the `List-Unsubscribe` and `List-Unsubscribe-Post` headers.
-2.  **Method Selection:** It prioritizes the "one-click" method, followed by "email" (mailto), and finally the "link" method.
-3.  **Execution:**
-  *  **One-Click:** Sends a POST request with the required headers.
-  *  **Email:** Dispatches an automated email to the provider's unsubscribe address.
-  *  **Link:** Opens the provider's unsubscription page in the user's default browser.
+Sources: [mailmaster/unsubscribe.py:1-5](mailmaster/unsubscribe.py#L1-L5)
 
-Sources: [mailmaster/unsubscribe.py:1-68](mailmaster/unsubscribe.py#L1-L68), [mailmaster/app.py:177-183](mailmaster/app.py#L177-L183)
+### Unsubscribe Methods
+The system identifies three unsubscription methods based on email headers:
 
-## Configuration and Environment
+| Method | Header Requirement | Action |
+| :--- | :--- | :--- |
+| **One-Click** | `list-unsubscribe-post: list-unsubscribe=one-click` | Sends a POST request to the provided URL. |
+| **Email** | `list-unsubscribe: <mailto:...>` | Sends an automated email from the user's account to the sender. |
+| **Link** | `list-unsubscribe: <http...>` | Provides a button that opens the sender's unsubscription page in the browser. |
 
-MailMaster uses a hierarchical configuration system, loading settings from environment variables, `.env` files, and built-in defaults.
+Sources: [mailmaster/unsubscribe.py:10-25](mailmaster/unsubscribe.py#L10-L25), [mailmaster/unsubscribe.py:65-85](mailmaster/unsubscribe.py#L65-L85)
 
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `3500` | The local port for the Flask server. |
-| `DATA_DIR` | OS Dependent | Root directory for application data and configuration. |
-| `MAX_MESSAGES`| `300` | Maximum inbox messages to fetch per account. |
-| `DEMO_MODE` | `0` | If set to `1`, loads sample accounts for demonstration. |
-| `CLIENT_ID` | (Built-in) | The Microsoft Application ID used for Outlook sign-ins. |
+### Request Validation
+To prevent Server-Side Request Forgery (SSRF), the unsubscription engine validates the destination host. It blocks requests to private, loopback, or reserved IP addresses.
 
-Sources: [mailmaster/config.py:48-60](mailmaster/config.py#L48-L60), [README.md:85-88](README.md#L85-L88)
+Sources: [mailmaster/unsubscribe.py:38-55](mailmaster/unsubscribe.py#L38-L55)
 
-## Security and Privacy
+## Configuration and Storage
 
-A fundamental architectural constraint of MailMaster is the local processing of data.
+MailMaster stores all configuration and cached data locally on the user's filesystem.
 
-*  **No Central Server:** Email credentials and message data are never transmitted to MailMaster developers.
-*  **Request Guarding:** The Flask backend includes a `guard_local_requests` function. This validates that incoming requests originate from `localhost` and include a custom `X-MailMaster` header to prevent Cross-Site Request Forgery (CSRF).
-*  **SSRF Protection:** The unsubscribe module validates that HTTP unsubscription hosts are public. It blocks requests to private or loopback IP ranges to prevent Server-Side Request Forgery.
+Sources: [README.md:75-80](README.md#L75-L80), [mailmaster/config.py:19-35](mailmaster/config.py#L19-L35)
 
-Sources: [mailmaster/app.py:33-40](mailmaster/app.py#L33-L40), [mailmaster/unsubscribe.py:33-47](mailmaster/unsubscribe.py#L33-L47), [README.md:71-72](README.md#L71-L72)
+### File Locations
+*  **Mac**: `~/Library/Application Support/MailMaster/`
+*  **Windows**: `%APPDATA%\MailMaster\`
 
-## Summary
+### Key Configuration Files
+| File | Purpose |
+| :--- | :--- |
+| `accounts.json` | Stores the list of connected accounts and server settings. |
+| `token_cache.json` | Caches Microsoft OAuth tokens for persistent login. |
+| `settings.json` | Stores user preferences, such as the number of emails to load per folder. |
+| `mailmaster.log` | Records application events and errors for troubleshooting. |
 
-MailMaster serves as a local productivity tool for email management, emphasizing privacy by keeping data on the user's machine. Its architecture leverages standard protocols (IMAP/SMTP/OAuth) and modern web technologies to provide an integrated experience across diverse email providers. Through automated classification and unified unsubscription, it simplifies the process of organizing and cleaning large volumes of email.
+Sources: [README.md:81-85](README.md#L81-L85), [mailmaster/config.py:60-65](mailmaster/config.py#L60-L65)
+
+## Conclusion
+
+MailMaster provides a secure, local-first environment for managing fragmented email identities. By utilizing a local Flask server and protocol-specific providers, it enables complex actions like bulk unsubscription and intelligent classification without exposing user data to third-party servers. The architecture emphasizes privacy by storing credentials in native system keychains and restricting API access to the local application window.
+
+Sources: [README.md:15](README.md#L15), [CHANGELOG.md:40-50](CHANGELOG.md#L40-L50), [mailmaster/app.py:35-40](mailmaster/app.py#L35-L40)
