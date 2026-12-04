@@ -8,108 +8,100 @@ wiki_page_id: "page-security"
 
 The following files were used as context for generating this wiki page:
 
-- [README.md](README.md)
 - [mailmaster/app.py](mailmaster/app.py)
-- [mailmaster/config.py](mailmaster/config.py)
-- [mailmaster/desktop.py](mailmaster/desktop.py)
 - [mailmaster/unsubscribe.py](mailmaster/unsubscribe.py)
+- [mailmaster/config.py](mailmaster/config.py)
+- [README.md](README.md)
+- [mailmaster/desktop.py](mailmaster/desktop.py)
 - [mailmaster/imap_provider.py](mailmaster/imap_provider.py)
-- [tests/test_app_demo.py](tests/test_app_demo.py)
+- [mailmaster/static/app.js](mailmaster/static/app.js)
 </details>
 
 # Security and Privacy Model
 
-MailMaster implements a local-first security model. The application processes and stores all email data exclusively on your computer. It connects directly to email providers without an intermediary MailMaster server.
+MailMaster operates as a local-first email client where all mail processing occurs on your computer. The application connects directly to email providers without an intermediary MailMaster server. It stores account lists, sign-in tokens, and settings in local application data folders, while sensitive credentials like passwords reside in the operating system's native secure storage.
 
-## Local Data Residency and Encryption
+Sources: [README.md:21-21](README.md#L21), [README.md:65-65](README.md#L65)
 
-The application stores configuration and sensitive data in OS-specific application data folders. It protects passwords by using system-native secure storage rather than plain text files.
+## Local-Only Architecture
 
-### Storage Locations
-Files such as `accounts.json`, `token_cache.json`, and `settings.json` reside in the following directories:
-*  **macOS**: `~/Library/Application Support/MailMaster/`
-*  **Windows**: `%APPDATA%\MailMaster\`
-Sources: [README.md:65-68](README.md#L65-L68), [mailmaster/config.py:22-31](mailmaster/config.py#L22-L31)
+The application runs a local Flask server on `127.0.0.1` (localhost). This architecture ensures that email data stays on the user's machine. By default, the server binds only to the loopback interface to prevent other devices on the same network from accessing the mailboxes.
 
-### Credential Management
-MailMaster secures credentials based on the account type:
-*  **IMAP Accounts (Gmail, iCloud, Yahoo)**: Passwords are kept in the **macOS Keychain** or **Windows Credential Manager**.
-*  **Outlook/Microsoft 365**: Uses OAuth tokens stored in `token_cache.json`.
-Sources: [README.md:70-72](README.md#L70-L72), [CHANGELOG.md:58-60](CHANGELOG.md#L58-L60)
+Sources: [mailmaster/app.py:339-341](mailmaster/app.py#L339-L341), [mailmaster/desktop.py:19-19](mailmaster/desktop.py#L19)
 
-## Network Security and Request Guarding
+### Request Protection Mechanism
+The local server implements a `guard_local_requests` function that executes before every request. This function enforces two primary security constraints:
+1. It rejects any request where the `Host` header is not `localhost` or `127.0.0.1`. This mitigates DNS rebinding attacks.
+2. It requires a custom header `X-MailMaster: 1` for all state-changing methods (POST, PUT, PATCH, DELETE). This prevents Cross-Site Request Forgery (CSRF) from websites open in the user's browser.
 
-The application runs a local Flask server on `localhost` (default port 3500). It implements specific guards to prevent external websites from interacting with the local API.
-
-### Request Validation
-The `guard_local_requests` function validates every incoming request to the local server. It enforces two primary restrictions:
-1.  **Host Validation**: Rejects any request where the host is not `localhost` or `127.0.0.1`. This prevents DNS rebinding attacks.
-2.  **Custom Header Requirement**: All state-changing methods (POST, PUT, PATCH, DELETE) must include a custom `X-MailMaster: 1` header. This prevents Cross-Site Request Forgery (CSRF) because standard web forms and scripts from other origins cannot set custom headers.
-Sources: [mailmaster/app.py:46-56](mailmaster/app.py#L46-L56), [tests/test_app_demo.py:8-8](tests/test_app_demo.py#L8), [tests/test_app_demo.py:53-59](tests/test_app_demo.py#L53-L59)
+Sources: [mailmaster/app.py:42-50](mailmaster/app.py#L42-L50), [CHANGELOG.md:46-48](CHANGELOG.md#L46-L48)
 
 ```mermaid
 flowchart TD
-    Req[Incoming Request] --> HostCheck{Host is localhost?}
-    HostCheck -- No --> Deny403[Return 403 Forbidden]
-    HostCheck -- Yes --> MethodCheck{Is POST/PUT/DELETE?}
-    MethodCheck -- No --> Allow[Allow Request]
-    MethodCheck -- Yes --> HeaderCheck{Header X-MailMaster == 1?}
-    HeaderCheck -- No --> Deny403_2[Return 403 Forbidden]
-    HeaderCheck -- Yes --> Allow
+    A[Incoming Request] --> B{Host is localhost?}
+    B -- No --> C[Return 403 Forbidden]
+    B -- Yes --> D{Method is POST/PUT/DELETE?}
+    D -- No --> E[Process Request]
+    D -- Yes --> F{Header X-MailMaster == 1?}
+    F -- No --> G[Return 403 Forbidden]
+    F -- Yes --> E
 ```
 
-The diagram shows the logic used by the local server to verify that requests originate from the MailMaster interface. Sources: [mailmaster/app.py:46-56](mailmaster/app.py#L46-L56)
+The diagram shows the request validation logic implemented in `app.py`. Sources: [mailmaster/app.py:42-50](mailmaster/app.py#L42-L50)
 
-## Authentication Flow
+## Data Storage and Sensitive Information
 
-MailMaster uses different authentication mechanisms depending on the provider's security requirements.
+MailMaster differentiates between application state and sensitive credentials. The application uses the following storage locations:
 
-### Microsoft OAuth
-Outlook and Microsoft 365 accounts use a public client flow (OAuth 2.0).
-*  **No Client Secret**: The desktop app uses a public client ID and does not require a secret.
-*  **Browser-Based Login**: The sign-in process opens in the user's default web browser to reuse existing sessions.
-*  **Redirect**: Successful authentication redirects to a local callback URL: `http://localhost:3500/auth/callback`.
-Sources: [README.md:86-90](README.md#L86-L90), [mailmaster/app.py:128-150](mailmaster/app.py#L128-L150), [CHANGELOG.md:41-44](CHANGELOG.md#L41-L44)
+| Data Type | Storage Mechanism | Location Example (Mac) |
+| :--- | :--- | :--- |
+| **Account Metadata** | `accounts.json` | `~/Library/Application Support/MailMaster/` |
+| **Microsoft Tokens** | `token_cache.json` | `~/Library/Application Support/MailMaster/` |
+| **App Settings** | `settings.json` | `~/Library/Application Support/MailMaster/` |
+| **Passwords** | OS Keychain | macOS Keychain / Windows Credential Manager |
 
-### IMAP App Passwords
-For providers like Gmail, iCloud, and Yahoo, the application mandates the use of **App Passwords** rather than primary account passwords. This provides a layer of isolation for the application's access.
-Sources: [README.md:36-41](README.md#L36-L41), [mailmaster/static/app.js:5-10](mailmaster/static/app.js#L5-L10)
+Sources: [README.md:65-71](README.md#L65-L71), [mailmaster/config.py:27-31](mailmaster/config.py#L27-L31), [mailmaster/config.py:59-61](mailmaster/config.py#L59-L61)
 
-## Unsubscribe Safety
+### Credential Handling
+For IMAP providers (Gmail, iCloud, Yahoo), users are instructed to use "App Passwords" rather than primary account passwords. When a user chooses "Use saved password," the application attempts to retrieve credentials from the system's secure storage after the operating system prompts the user for biometric or password approval.
 
-The unsubscription module implements security checks to prevent Server-Side Request Forgery (SSRF) when interacting with links found in untrusted emails.
+Sources: [README.md:42-50](README.md#L42-L50), [mailmaster/static/app.js:205-217](mailmaster/static/app.js#L205-L217), [CHANGELOG.md:14-17](CHANGELOG.md#L14-L17)
 
-### Host Verification
-Before performing a "one-click" unsubscribe (HTTP POST), the system validates the target URL. The `_is_public_host` function checks the hostname to ensure the IP address is not private, loopback, or reserved. This prevents malicious emails from triggering requests to other services on the user's local network.
-Sources: [mailmaster/unsubscribe.py:33-48](mailmaster/unsubscribe.py#L33-L48)
+## OAuth and Third-Party Integrations
+
+Outlook and Microsoft 365 accounts utilize OAuth 2.0 via a public client flow. 
+
+### Microsoft Sign-in Flow
+The sign-in process opens in the user's default system web browser rather than an embedded view. This allows the reuse of existing sessions in the browser and ensures the application never handles the user's primary Microsoft credentials directly.
+
+Sources: [CHANGELOG.md:19-21](CHANGELOG.md#L19-L21), [mailmaster/app.py:129-135](mailmaster/app.py#L129-L135)
 
 ```mermaid
 sequenceDiagram
-    participant U as User
-    participant A as App Server
-    participant E as External Provider
-    U->>A: Click Unsubscribe
-    A->>A: Parse List-Unsubscribe Header
-    A->>A: Validate Host (is public IP?)
-    alt Host is Public
-        A->>E: POST (One-Click)
-        E-->>A: 200 OK
-        A-->>U: Success Toast
-    else Host is Private/Local
-        A-->>U: Block Request (Security)
-    end
+    participant User as User Browser
+    participant App as MailMaster App
+    participant MS as Microsoft Entra ID
+    
+    App->>User: Open Auth URI in Browser
+    User->>MS: Sign-in / Pick Account
+    MS-->>User: Redirect to localhost:3500/auth/callback?state=...
+    User->>App: GET /auth/callback
+    App->>MS: Exchange code for Token
+    MS-->>App: Access & Refresh Tokens
+    Note over App: Store tokens in token_cache.json
 ```
 
-The sequence diagram illustrates the safety check performed before an automated HTTP unsubscription. Sources: [mailmaster/unsubscribe.py:54-65](mailmaster/unsubscribe.py#L54-L65)
+The diagram illustrates the OAuth flow where the browser handles the authentication. Sources: [mailmaster/app.py:136-161](mailmaster/app.py#L136-L161), [mailmaster/config.py:59-59](mailmaster/config.py#L59)
 
-## Security Configuration Summary
+## External Link Safety
 
-| Feature | Implementation | Source |
-| :--- | :--- | :--- |
-| **Local Server Binding** | Binds only to `127.0.0.1` | [mailmaster/app.py:288](mailmaster/app.py#L288) |
-| **CSRF Protection** | `X-MailMaster` custom header check | [mailmaster/app.py:53](mailmaster/app.py#L53) |
-| **Credential Storage** | OS Keychain / Credential Manager | [mailmaster/config.py:70](mailmaster/config.py#L70) |
-| **SSRF Prevention** | Private IP blocking in `unsubscribe.py` | [mailmaster/unsubscribe.py:33](mailmaster/unsubscribe.py#L33) |
-| **OAuth Security** | Public client flow, no client secret | [mailmaster/config.py:51](mailmaster/config.py#L51) |
+MailMaster manages how the application interacts with external web content to prevent unauthorized data exposure:
 
-MailMaster ensures privacy by keeping all mail data on the local machine and protects the local API from browser-based attacks through strict host and header validation.
+- **Unsubscribe Link Safety**: The `_is_public_host` function validates URLs before the application performs automated HTTP POST requests for "One-Click" unsubscribing. It blocks requests directed at private, loopback, or reserved IP ranges to prevent Server-Side Request Forgery (SSRF) against the user's internal network.
+- **External Link Handling**: Since the desktop window is restricted, the `/api/open-url` endpoint ensures that web links (like unsubscribe pages or help documents) open exclusively in the user's default web browser.
+
+Sources: [mailmaster/unsubscribe.py:32-46](mailmaster/unsubscribe.py#L32-L46), [mailmaster/app.py:108-116](mailmaster/app.py#L108-L116), [mailmaster/static/app.js:31-38](mailmaster/static/app.js#L31-L38)
+
+## Summary
+
+The MailMaster Security and Privacy Model prioritizes local data sovereignty. By binding the application server to `localhost`, implementing strict header validation, and leveraging OS-level secure storage for passwords, the system ensures that email data remains under the user's physical control. The use of App Passwords and OAuth 2.0 flows further minimizes the risk of primary credential exposure.

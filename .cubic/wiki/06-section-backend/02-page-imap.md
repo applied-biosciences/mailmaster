@@ -1,5 +1,5 @@
 ---
-title: "IMAP Provider Integration"
+title: "IMAP and SMTP Integration"
 wiki_page_id: "page-imap"
 ---
 
@@ -10,124 +10,114 @@ The following files were used as context for generating this wiki page:
 
 - [mailmaster/imap_provider.py](mailmaster/imap_provider.py)
 - [mailmaster/app.py](mailmaster/app.py)
-- [mailmaster/classifier.py](mailmaster/classifier.py)
+- [mailmaster/graph.py](mailmaster/graph.py)
+- [mailmaster/unsubscribe.py](mailmaster/unsubscribe.py)
+- [mailmaster/config.py](mailmaster/config.py)
 - [mailmaster/static/app.js](mailmaster/static/app.js)
-- [tests/test_imap.py](tests/test_imap.py)
-- [mailmaster/templates/index.html](mailmaster/templates/index.html)
-- [README.md](README.md)
 </details>
 
-# IMAP Provider Integration
+# IMAP and SMTP Integration
 
-The IMAP Provider Integration manages communication between MailMaster and standard email services including Gmail, iCloud, Yahoo, and generic IMAP servers. It handles secure connections, folder discovery, message fetching, and synchronization of mail actions such as deletion and sending.
+MailMaster integrates with external email providers through standard IMAP and SMTP protocols, as well as the Microsoft Graph API. The system enables multi-account management by connecting directly to mail servers from the user's local machine to fetch, classify, delete, and send messages.
 
-This component acts as a backend service for the local Flask application, translating web-based user requests into IMAP and SMTP commands. It ensures that mail remains on the local machine and interacts directly with the email provider's servers.
+The integration supports major providers like Gmail, iCloud, and Yahoo using pre-defined server settings and app-specific passwords. It also provides a generic IMAP implementation for other providers. Microsoft-based accounts (Outlook, Hotmail, Microsoft 365) utilize OAuth2 flows and the Graph API instead of traditional IMAP/SMTP.
 
-Sources: [mailmaster/imap_provider.py:1-12](mailmaster/imap_provider.py#L1-L12), [README.md:14-16](README.md#L14-L16)
+## Architecture and Provider Management
 
-## Architecture and Connection Logic
-
-MailMaster utilizes the `imaplib` and `smtplib` libraries to interact with email servers. The system provides pre-configured settings for major providers while allowing manual configuration for others.
-
-### Provider Presets
-The integration includes a `PRESETS` dictionary containing default hostnames and ports for common services.
-
-| Provider | IMAP Host | IMAP Port | SMTP Host | SMTP Port |
-| :--- | :--- | :--- | :--- | :--- |
-| Gmail | imap.gmail.com | 993 | smtp.gmail.com | 465 |
-| iCloud | imap.mail.me.com | 993 | smtp.mail.me.com | 587 |
-| Yahoo | imap.mail.yahoo.com | 993 | smtp.mail.yahoo.com | 465 |
-| Other | (user defined) | 993 | (user defined) | 465 |
-
-Sources: [mailmaster/imap_provider.py:15-20](mailmaster/imap_provider.py#L15-L20)
-
-### Connection Flow
-The `connect` function establishes an `IMAP4_SSL` session. It uses the provided email or username and retrieves the password from the local credential store if not provided explicitly.
+The application uses a provider-based architecture to abstract the differences between protocol-based access and API-based access. The `app.py` module determines the appropriate provider based on the account type.
 
 ```mermaid
 flowchart TD
-    A[Request Connection] --> B{Provider Type?}
-    B -->|Gmail/iCloud/Yahoo| C[Load Presets]
-    B -->|Other| D[Use Custom Config]
-    C --> E[Initialize IMAP4_SSL]
-    D --> E
-    E --> F[M.login]
-    F --> G[Return IMAP Session]
+    A[app.py] --> B{Account Type}
+    B -- "imap" --> C[imap_provider.py]
+    B -- "microsoft" --> D[ms_provider.py]
+    C --> E[Python imaplib]
+    C --> F[Python smtplib]
+    D --> G[Graph API]
+    G --> H[graph.py]
 ```
 
-Sources: [mailmaster/imap_provider.py:27-31](mailmaster/imap_provider.py#L27-L31), [mailmaster/app.py:65-70](mailmaster/app.py#L65-L70)
+The architecture separates the web server and API layer from the underlying communication logic.
+Sources: `[mailmaster/app.py:47-49](mailmaster/app.py#L47-L49), [mailmaster/imap_provider.py:1-12](mailmaster/imap_provider.py#L1-L12)`
 
-## Message Fetching and Parsing
+### Connection Parameters
+For IMAP/SMTP accounts, MailMaster maintains a set of presets for common providers. These presets include hostnames and port configurations.
 
-The `fetch` operation retrieves messages from specific folders (Inbox, Junk, and Deleted). It normalizes raw IMAP responses into a standard dictionary format used by the MailMaster UI and [classifier.py](#).
+| Provider | IMAP Host | IMAP Port | SMTP Host | SMTP Port |
+| :--- | :--- | :--- | :--- | :--- |
+| Gmail | `imap.gmail.com` | 993 | `smtp.gmail.com` | 465 |
+| iCloud | `imap.mail.me.com` | 993 | `smtp.mail.me.com` | 587 |
+| Yahoo | `imap.mail.yahoo.com` | 993 | `smtp.mail.yahoo.com` | 465 |
+| Other | User-defined | 993 (default) | User-defined | 465 (default) |
 
-### Data Normalization
-The `_normalize` function converts IMAP headers and body snippets into a consistent schema. This includes parsing the `From` address, `Date` (converted to ISO format), `Subject`, and `Preview`. It also identifies if a message has been read or flagged.
+Sources: `[mailmaster/imap_provider.py:14-19](mailmaster/imap_provider.py#L14-L19), [mailmaster/static/app.js:5-10](mailmaster/static/app.js#L5-L10)`
 
-| Field | Source / Logic |
-| :--- | :--- |
-| `id` | Formatted as `folder_key:uid` |
-| `fromAddress` | Extracted via `email.utils.parseaddr` |
-| `importance` | Derived from `X-Priority` or `Importance` headers |
-| `webLink` | Generated for Gmail using `message-id` and search URL |
+## IMAP Protocol Implementation
 
-Sources: [mailmaster/imap_provider.py:114-142](mailmaster/imap_provider.py#L114-L142)
+The `imap_provider.py` module handles all interactions with standard IMAP servers. It performs three primary roles: folder discovery, message fetching, and message deletion.
 
-### Fetch Sequence
-When fetching, the provider selects the target folder and performs a `UID SEARCH ALL`. It then retrieves headers and body parts in chunks of 100 to optimize performance.
+### Folder Discovery
+MailMaster identifies specific functional folders (Junk and Trash) by checking IMAP special-use flags. If flags are unavailable, the system matches folder names against a list of common strings like `[Gmail]/Spam`, `Junk`, or `Deleted Items`.
+Sources: `[mailmaster/imap_provider.py:22-25](mailmaster/imap_provider.py#L22-L25), [mailmaster/imap_provider.py:44-67](mailmaster/imap_provider.py#L44-L67)`
+
+### Fetching and Normalization
+The system fetches messages in batches of 100 UIDs. It retrieves specific headers required for classification (e.g., `LIST-UNSUBSCRIBE`, `FROM`, `SUBJECT`) and a small snippet of the body for preview generation.
 
 ```mermaid
 sequenceDiagram
-    participant App as app.py
-    participant IMAP as imap_provider.py
-    participant Srv as Email Server
-    App->>IMAP: fetch(acc, limits)
-    IMAP->>Srv: LIST folders
-    IMAP->>Srv: SELECT "INBOX"
-    IMAP->>Srv: UID SEARCH ALL
-    Srv-->>IMAP: List of UIDs
-    loop Per 100 UIDs
-        IMAP->>Srv: UID FETCH (HEADERS, BODY[TEXT])
-        Srv-->>IMAP: Raw Message Data
+    participant MM as MailMaster
+    participant Srv as IMAP Server
+    MM->>Srv: SELECT "INBOX" (ReadOnly)
+    Srv-->>MM: OK
+    MM->>Srv: UID SEARCH ALL
+    Srv-->>MM: UID List
+    loop For each chunk of 100 UIDs
+        MM->>Srv: UID FETCH (FLAGS HEADER.FIELDS TEXT<0.2000>)
+        Srv-->>MM: RFC822 Data
     end
-    IMAP-->>App: List of Normalized Messages
 ```
 
-Sources: [mailmaster/imap_provider.py:165-184](mailmaster/imap_provider.py#L165-L184), [tests/test_imap.py:84-88](tests/test_imap.py#L84-L88)
-
-## Folder Management
-
-MailMaster must identify specific functional folders across different providers that use varied naming conventions.
-
-### Special Folder Discovery
-The `special_folders` function identifies **Junk** and **Trash** folders. It first checks for IMAP special-use flags (e.g., `\Junk`, `\Trash`). If flags are absent, it matches against common names defined in `JUNK_NAMES` and `TRASH_NAMES`.
-
-- **Junk Names:** `[Gmail]/Spam`, `Junk`, `Spam`, `Bulk Mail`.
-- **Trash Names:** `[Gmail]/Trash`, `Trash`, `Deleted Items`, `Bin`.
-
-Sources: [mailmaster/imap_provider.py:22-25](mailmaster/imap_provider.py#L22-L25), [mailmaster/imap_provider.py:46-67](mailmaster/imap_provider.py#L46-L67)
-
-## Mail Operations: Delete and Send
-
-The integration supports moving emails to the Trash or deleting them permanently.
+Fetched data is normalized into a standard dictionary format used throughout the application.
+Sources: `[mailmaster/imap_provider.py:126-155](mailmaster/imap_provider.py#L126-L155), [mailmaster/imap_provider.py:99-122](mailmaster/imap_provider.py#L99-L122)`
 
 ### Deletion Logic
-The `delete` function handles multi-account and multi-folder deletions. 
-1. If the email is not in the Trash and a Trash folder exists, it moves the email there (using `MOVE` if supported, or `COPY` + `STORE \Deleted` + `EXPUNGE`).
-2. If the email is already in Trash or the `permanent` flag is set, it marks the email with `\Deleted` and expunges it.
-3. Operations are processed in batches of 500 UIDs to prevent command overflow.
+The `delete` function handles both moving messages to the Trash folder and permanent deletion.
+1. **Move to Trash**: If a Trash folder is identified and the operation is not marked as permanent, the system uses the IMAP `MOVE` command (or `COPY` and `STORE +FLAGS \Deleted` as a fallback).
+2. **Permanent Delete**: The system applies the `\Deleted` flag to the message and issues an `EXPUNGE` command.
+3. **Chunking**: Large delete operations are split into batches of 500 UIDs to prevent server timeouts.
+Sources: `[mailmaster/imap_provider.py:158-185](mailmaster/imap_provider.py#L158-L185), [mailmaster/imap_provider.py:23](mailmaster/imap_provider.py#L23)`
 
-Sources: [mailmaster/imap_provider.py:195-214](mailmaster/imap_provider.py#L195-L214), [mailmaster/imap_provider.py:231-248](mailmaster/imap_provider.py#L231-L248)
+## SMTP and Email Sending
 
-### SMTP Sending
-The `send` function delivers messages (primarily for unsubscribing). It supports:
-- **SSL/TLS (Port 465):** Uses `smtplib.SMTP_SSL`.
-- **STARTTLS (Other ports):** Uses `smtplib.SMTP` followed by `s.starttls()`.
+MailMaster uses SMTP primarily for unsubscribing from mailing lists via the "mailto" method.
 
-Sources: [mailmaster/imap_provider.py:251-267](mailmaster/imap_provider.py#L251-L267)
+### SMTP Connection Flow
+The `send` function in `imap_provider.py` establishes a connection based on the configured SMTP port:
+* **Port 465**: Connects using `smtplib.SMTP_SSL`.
+* **Other Ports**: Connects via `smtplib.SMTP` and upgrades the connection using `starttls()`.
 
-## Summary
+The system authenticates using the account's username and the password retrieved from the local credential manager.
+Sources: `[mailmaster/imap_provider.py:205-220](mailmaster/imap_provider.py#L205-L220), [mailmaster/unsubscribe.py:61-68](mailmaster/unsubscribe.py#L61-L68)`
 
-The IMAP Provider Integration provides the core connectivity layer of MailMaster. It abstracts the complexities of the IMAP protocol, such as UID management, special folder naming, and batching, into a simple API consumed by the Flask application. This allows the system to aggregate multiple disparate accounts into a single unified interface while maintaining local privacy.
+## Microsoft Graph API Integration
 
-Sources: [mailmaster/app.py:210-215](mailmaster/app.py#L210-L215), [README.md:8-12](README.md#L8-L12)
+Microsoft accounts bypass IMAP/SMTP in favor of the Graph API. The `graph.py` module wraps REST API calls to perform equivalent actions.
+
+### API Operations
+* **Fetching**: The `list_messages` function calls `/me/mailFolders/{folder}/messages` with `$select` and `$top` parameters. It supports pagination via `@odata.nextLink`.
+* **Deletion**: The `delete_messages` function uses the Graph `$batch` endpoint to process up to 20 messages per request, either moving them to `deleteditems` or calling `/permanentDelete`.
+* **Sending**: Uses the `/me/sendMail` endpoint with a JSON payload containing the message body and recipients.
+Sources: `[mailmaster/graph.py:38-50](mailmaster/graph.py#L38-L50), [mailmaster/graph.py:53-70](mailmaster/graph.py#L53-L70), [mailmaster/graph.py:73-79](mailmaster/graph.py#L73-L79)`
+
+## Security and Local Execution
+
+To protect user data and mail server credentials, the integration runs entirely on the user's local machine.
+
+* **Local Host Lockdown**: The Flask server only accepts requests where `request.host` is `localhost` or `127.0.0.1`.
+* **CSRF Protection**: All state-changing API requests (POST, DELETE) must include a custom header `X-MailMaster`. This prevents malicious websites from triggering actions via the user's browser.
+* **Credential Storage**: Passwords for IMAP/SMTP accounts are stored in the macOS Keychain or Windows Credential Manager, rather than in application configuration files.
+Sources: `[mailmaster/app.py:38-44](mailmaster/app.py#L38-L44), [mailmaster/config.py:21-33](mailmaster/config.py#L21-L33), [mailmaster/static/app.js:52-53](mailmaster/static/app.js#L52-L53)`
+
+## Conclusion
+
+The IMAP and SMTP integration provides a robust foundation for MailMaster's multi-account capabilities. By combining traditional protocols with modern APIs and strict local-only security measures, the system allows users to consolidate diverse email services into a single, unified cleaning interface without exposing credentials to a third-party server.
